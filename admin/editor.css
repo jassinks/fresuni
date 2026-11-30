@@ -107,9 +107,8 @@
 .link-dialog input:not([type=checkbox]),.link-dialog select{display:block;width:100%;min-height:42px;box-sizing:border-box;padding:8px 12px;border:1px solid #bdb0c9;border-radius:8px;font:14px Atkinson Hyperlegible Next,Arial,sans-serif}
 .link-dialog .check-label{display:flex;align-items:center;gap:9px}
 .link-dialog .error{font-size:12px;color:#a41138;min-height:1.1em}
-.featured-controls{background:#fcf8ff;border:1px solid #e5d3f5;border-radius:12px;padding:12px;margin:15px 0}
-.featured-controls .btn{margin:7px 0}
-.featured-controls .btn:disabled{opacity:.5;cursor:not-allowed}
+#featured-article-controls{margin:6px 0 0;gap:8px;font-size:13px;cursor:pointer}
+#featured-article-controls input{width:16px;height:16px;accent-color:#214ECF}
 .fresuni-float-toolbar{display:flex;align-items:center;gap:4px;padding:6px 8px;min-width:min(590px,90vw);max-width:calc(100vw - 16px);box-sizing:border-box;overflow-x:auto;white-space:nowrap;background:#fff;border:1px solid #e6d9ee;border-radius:10px;box-shadow:0 12px 35px #30104633;z-index:999999;position:fixed;font:12px Atkinson Hyperlegible Next,Arial,sans-serif;color:#33213c}
 .fresuni-float-toolbar[hidden]{display:none!important}
 .fresuni-float-toolbar select{width:100px;min-width:80px;max-width:130px;padding:5px;background:white;border:1px solid #ebe2ee;border-radius:5px;font:12px Atkinson Hyperlegible Next,Arial}

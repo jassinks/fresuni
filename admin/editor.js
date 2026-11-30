@@ -428,6 +428,7 @@ function selectRoute(route){
  const pages=pageNodes();pages.forEach(p=>{p.hidden=p.dataset.route!==route;});
  const d=siteDoc();if(d){d.body.classList.toggle('homepage',route==='/');d.title=titleOf(pageFor(route))+' | FRESUNI';}
  $('#current-page-title').textContent=titleOf(pageFor(route));$('#current-route').textContent='#'+route;
+ fsKeyboardUpdateTabStops(d,state.editable);
  updatePageSidebar();renderPages();updateHomeQuickTargets();refreshHomeQuickButtons();fsSyncPageDates();fsSyncNewsMonth();window.FRESUNI_FLOW_EDITOR?.onRoute?.();
  const win=frame.contentWindow;try{win.scrollTo(0,0);}catch{}
 }
@@ -475,13 +476,36 @@ function reloadFrame(html,route=state.route){
   d.addEventListener('focusin',fsKeyboardFocus,true);
   d.addEventListener('focusin',e=>{if(e.target?.isContentEditable&&state.editable)remember();},true);
   bindDrag(d);setupResizeGrip(d);setupFloatingToolbar(d);setupGoogleFormsHandles(d);window.FRESUNI_FLOW_EDITOR?.bind?.(d);
-  d.addEventListener('input',e=>{if(e.target?.isContentEditable){dirty();if(e.target===state.selected)updateTextInspector(e.target);requestAnimationFrame(positionResizeGrip);}});
-  d.addEventListener('focusout',e=>{if(e.target?.isContentEditable){dirty();}},true);
+  d.addEventListener('input',e=>{
+   if(!e.target?.isContentEditable)return;
+   if(e.target.matches('.content-card > p'))e.target.parentElement.removeAttribute('data-fresuni-story-excerpt');
+   dirty();
+   if(e.target===state.selected)updateTextInspector(e.target);
+   requestAnimationFrame(positionResizeGrip);
+  });
+  d.addEventListener('focusout',e=>{
+   if(!e.target?.matches('.page-heading h1')||!e.target.isContentEditable)return;
+   const page=e.target.closest('.site-page');
+   const title=e.target.textContent.trim();
+   if(!fsStoryGroup(page)||!title||title===page.dataset.title)return;
+   page.dataset.title=title;
+   const crumb=page.querySelector('.breadcrumbs [aria-current="page"]');
+   if(crumb)crumb.textContent=title;
+   syncStoryReferences(page.dataset.route,title);
+   $('#current-page-title').textContent=title;
+   $('#page-title').value=title;
+   // Não reconstruir a árvore ao sair do texto: o clique pode ter começado nela.
+   const activePage=$('#page-tree .page-item[aria-current="page"]');
+   if(activePage){
+    activePage.textContent='▤  '+title;
+    activePage.title=labelPath(page)+' ('+page.dataset.route+')';
+   }
+  },true);
   d.addEventListener('selectionchange',()=>{captureTextSelection();requestAnimationFrame(positionFloatingToolbar);});
   d.addEventListener('mouseup',()=>{captureTextSelection();positionFloatingToolbar();});
   d.addEventListener('keyup',()=>{captureTextSelection();positionFloatingToolbar();});
   $$('a',d).forEach(a=>{if(a.target==='_blank')a.rel='noopener noreferrer';});
-  fsRefreshNewsArchives(d);selectRoute(route);setEditable(state.editable);renderStructurePanel();
+  fsRefreshNewsArchives(d);fsSyncStoryDisplays(d);selectRoute(route);setEditable(state.editable);renderStructurePanel();
  };
  frame.onload=init;
  frame.srcdoc=previewHtml;
@@ -497,7 +521,7 @@ function reloadFrame(html,route=state.route){
 const editTextSelectors='h1,h2,h3,h4,h5,h6,p,li,summary,blockquote,cite,figcaption,dt,dd,th,td,small,caption,span,strong,em,b,i,mark,code,label,a,button,div,section,article,[data-fresuni-editor-text]';
 function editableTextElement(el){
  if(!el?.closest?.('.site-page,.site-header,.site-footer'))return false;
- if(el.closest('script,style,svg,iframe,.access-panel,.header-actions,.breadcrumbs,[data-editor-internal],.fresuni-quick-add,[data-fresuni-page-meta]'))return false;
+ if(el.closest('script,style,svg,iframe,.access-panel,.header-actions,.breadcrumbs,[data-editor-internal],.fresuni-quick-add,.fresuni-section-share,[data-fresuni-page-meta]'))return false;
  if(!el.matches(editTextSelectors))return false;
  // O título dentro de <summary> é um texto independente: não transformar seu
  // contêiner em editor de texto, pois isso capturava o clique e impedia a cor do h2.
@@ -510,13 +534,14 @@ function editableTextElement(el){
  if(el.matches('a')&&(el.querySelector('img,iframe')||el.classList.contains('content-card')))return false;
  if(el.matches('button')&&(el.closest('.header-actions,.accessibility,.mobile-toggle')||el.hasAttribute('data-menu-toggle')))return false;
  if(el.closest('[data-fresuni-block="google-forms"]'))return el.classList.contains('fresuni-google-forms-title')||el.classList.contains('fresuni-google-form-link');
- if(!el.textContent.trim()&&!el.matches('[data-fresuni-editor-text]'))return false;
+ if(!el.textContent.trim()&&!el.matches('[data-fresuni-editor-text],p[data-fresuni-block="text"]'))return false;
  return true;
 }
 function setEditable(on){
  state.editable=on;if(!on)hideFloatingToolbar();
  $('#preview').setAttribute('aria-pressed',String(!on));
  $('#preview').textContent=on?'◉ Pré-visualizar':'✎ Voltar à edição';
+ $('#feature-on-home').disabled=!on;
  const d=siteDoc();if(!d)return;
  // Limpar primeiro: evita editores aninhados e interferência nas páginas diferentes.
  $$('[data-fresuni-editable]',d).forEach(el=>{
@@ -777,6 +802,7 @@ function clickSite(e){
  const target=e.target?.nodeType===1?e.target:e.target?.parentElement;
  if(!target||target.closest('[data-editor-internal]'))return;
  if(target.closest('a,button,summary'))e.preventDefault();
+ if(target.closest('.fresuni-section-share'))return;
  const summary=target.closest('summary');
  const accordionHeading=summary?.querySelector('h1,h2,h3,h4,h5,h6')||null;
  const clickOnHeading=!!target.closest('h1,h2,h3,h4,h5,h6');
@@ -796,7 +822,7 @@ function clickSite(e){
  selectElement(el);
 }
 function clearSelection(){window.FRESUNI_FLOW_EDITOR?.onClear?.();$('#fs-info-box-controls')?.setAttribute('hidden','');savedTextRange=null;hideFloatingToolbar();const d=siteDoc();if(d)$$('[data-fresuni-selected]',d).forEach(x=>x.removeAttribute('data-fresuni-selected'));state.selected=null;hideResizeGrip();$('#selection-name').textContent='Selecione texto, imagem, cabeçalho ou rodapé na prévia.';$('#selection-props').hidden=true;const media=$('#fs-selected-media');if(media)media.hidden=true;const help=$('#selection-instructions');if(help)help.hidden=false;fsEditorActionsUpdate();}
-function selectElement(el){if(state.selected===el)return;clearSelection();state.selected=el;el.dataset.fresuniSelected='';const blk=el.closest('[data-fresuni-block]');if(blk){blk.draggable=true;blk.dataset.fresuniDrag='';}
+function selectElement(el){if(state.selected===el)return;clearSelection();state.selected=el;el.dataset.fresuniSelected='';
  $('#selection-name').textContent=(el.tagName.toLowerCase())+' · '+(el.textContent.trim().slice(0,48)||'elemento visual');$('#selection-props').hidden=false;
  updateTextInspector(el);
  const help=$('#selection-instructions');if(help)help.hidden=true;
@@ -813,8 +839,6 @@ function selectElement(el){if(state.selected===el)return;clearSelection();state.
  $('#border-color').value=toHex(cs.borderTopColor,'#214ECF');$('#block-motion').value=el.dataset.fresuniMotion||'none';$('#motion-time').value=parseInt(el.style.getPropertyValue('--fresuni-motion-duration'))||650;
  $('#shape-kind').value=el.dataset.fresuniShape||'box';
  fsSyncControls(el);fsSyncInfoBox();fsMediaRefreshSelected(el);
- const gridItem=fsWholeGridItem(el);
- if(gridItem&&state.editable){gridItem.draggable=true;gridItem.dataset.fresuniDrag='';}
  positionResizeGrip();positionFloatingToolbar();window.FRESUNI_FLOW_EDITOR?.onSelect?.(el);
  fsEditorActionsUpdate();
 }
@@ -900,7 +924,9 @@ $('#selected-text-apply').addEventListener('click',()=>{
  const el=state.selected;if(!isTextEditable(el)){notify('Selecione um título, parágrafo ou link de texto.');return;}
  const input=$('#selected-text-content');
  if(el.querySelector('a,strong,b,em,i,u,span[style]')&&!confirm('Substituir o texto retirará a formatação interna desse bloco. Deseja continuar?'))return;
- snapshot();el.textContent=input.value;dirty();updateTextInspector(el);
+ snapshot();el.textContent=input.value;
+ if(el.matches('.content-card > p'))el.parentElement.removeAttribute('data-fresuni-story-excerpt');
+ dirty();updateTextInspector(el);
  // Se o título da matéria for alterado, seu link na lista de Notícias ou Artigos permanece atualizado.
  if(el.matches('h1')&&el.closest('.site-page')){
   const p=el.closest('.site-page');p.dataset.title=input.value.trim()||p.dataset.title;
@@ -910,7 +936,9 @@ $('#selected-text-apply').addEventListener('click',()=>{
 });
 $('#selected-text-clear').addEventListener('click',()=>{
  const el=state.selected;if(!isTextEditable(el)||!confirm('Apagar somente o conteúdo deste texto? O bloco poderá ser reutilizado.'))return;
- snapshot();el.textContent='';$('#selected-text-content').value='';dirty();notify('Texto apagado apenas no rascunho.');
+ snapshot();el.textContent='';
+ if(el.matches('.content-card > p'))el.parentElement.removeAttribute('data-fresuni-story-excerpt');
+ $('#selected-text-content').value='';dirty();notify('Texto apagado apenas no rascunho.');
 });
 function toHex(color,fallback){const m=color.match(/\d+/g);if(!m||m.length<3)return fallback;return '#'+m.slice(0,3).map(x=>Math.max(0,Math.min(255,+x)).toString(16).padStart(2,'0')).join('');}
 function stripTransient(root){
@@ -950,6 +978,7 @@ function stripTransient(root){
   const formatted=new Intl.NumberFormat('pt-BR',{maximumFractionDigits:0}).format(v);
   el.textContent=formatted+(el.dataset.fresuniCounterSuffix||'');
  });
+ $$('[data-fresuni-share-status]',root).forEach(el=>el.remove());
  $$('.fresuni-activated,.fresuni-enter,.fresuni-previewing',root).forEach(el=>el.classList.remove('fresuni-activated','fresuni-enter','fresuni-previewing'));
  $$('[data-editor-internal]',root).forEach(x=>x.remove());
 }
@@ -1113,7 +1142,7 @@ function fsPrepareSafePublish(html){
  const requiredAssets=['fresuni-motion-2026','fresuni-motion-runtime-2026',
   'fresuni-interactive-effects-2026','fresuni-interactive-effects-runtime-2026',
   'fresuni-flow-grid-style','fresuni-page-meta-style','fresuni-archive-styles',
-  'fresuni-layout-polish-v2','fresuni-custom-box-style',
+  'fresuni-layout-polish-v2','fresuni-custom-box-style','fresuni-section-share-style','fresuni-section-share-runtime',
   'fresuni-mobile-pdf-and-navigation-2026','fresuni-media-styles','fresuni-media-runtime','fresuni-program-integration-style','fresuni-ux-navigation-2026','fresuni-ux-navigation-runtime','fresuni-accessibility-runtime-2026','fresuni-navigation-dropdown-runtime-2026','fresuni-blue-brand-2026','fresuni-home-banner-style-2026','fresuni-logo-layout-style-2026','fresuni-carousel-fullslide-style-2026'];
  for(const id of requiredAssets){
   const source=published.getElementById(id);
@@ -1383,6 +1412,14 @@ function fsPrepareSafePublish(html){
   if(eye&&heading&&norm(eye.textContent)===norm(heading.textContent))
    eye.textContent=distinctEyebrow[page.dataset.route]||'CONHEÇA MAIS SOBRE O FRESUNI';
  }
+ for(const link of published.querySelectorAll('h2[id] > a.fresuni-section-share')){
+  const heading=next.getElementById(link.parentElement.id);
+  if(!heading?.matches('h2'))continue;
+  heading.querySelector('a.heading-link')?.remove();
+  if(!heading.querySelector('a.fresuni-section-share'))heading.append(link.cloneNode(true));
+  heading.querySelector('a.fresuni-section-share').setAttribute('aria-label','Compartilhar seção: '+heading.textContent.trim());
+ }
+ fsSyncStoryDisplays(next);
  refreshSearch(next.documentElement);
  return '<!doctype html>\n'+next.documentElement.outerHTML;
 }
@@ -1408,7 +1445,7 @@ function fsPublicationWarnings(html){
 }
 
 function serialize(){const d=siteDoc();if(!d)return state.html;
- const root=d.documentElement.cloneNode(true);stripTransient(root);root.classList.remove('reading-spaced');root.style.removeProperty('--text-scale');root.style.removeProperty('font-size');root.removeAttribute('data-lt-installed');root.querySelectorAll('[data-fresuni-children]').forEach(el=>el.remove());fsCleanupRepeats(root);fsRefreshNewsArchives(root);refreshSearch(root);
+ const root=d.documentElement.cloneNode(true);stripTransient(root);root.classList.remove('reading-spaced');root.style.removeProperty('--text-scale');root.style.removeProperty('font-size');root.removeAttribute('data-lt-installed');root.querySelectorAll('[data-fresuni-children]').forEach(el=>el.remove());fsCleanupRepeats(root);fsRefreshNewsArchives(root);fsSyncStoryDisplays(root);
  upgradeLegacyBodyFont(root);
  // Proteção contra backups que ainda contenham as oito frentes antigas.
  try {
@@ -3049,11 +3086,28 @@ for(const [id,apply] of [
  ['shape-kind',(el,v)=>{el.dataset.fresuniShape=v;el.style.borderRadius=({box:'0',rounded:'20px',pill:'100px',circle:'50%'})[v]||'0';if(v==='circle'){el.style.aspectRatio='1';el.style.width='min(100%,280px)';el.style.display='flex';el.style.flexDirection='column';el.style.justifyContent='center';el.style.alignItems='center';}else{el.style.aspectRatio='auto';if(el.dataset.fresuniBlock==='shape')el.style.display='block';}}]
 ]){$('#'+id).addEventListener('change',e=>{const el=useSelected(id==='shape-kind');if(!el)return;snapshot();apply(el,e.target.value);dirty();positionResizeGrip();});}
 function bindDrag(d){
- d.addEventListener('dragstart',e=>{
-  if(!e.altKey||!state.editable)return;
+ // A alça do editor já move blocos. O arraste nativo só deve capturar
+ // o gesto quando Alt for pressionada, para permitir selecionar texto.
+ let nativeBlock=null;
+ function clearNativeDrag(){
+  nativeBlock?.removeAttribute('draggable');
+  nativeBlock?.removeAttribute('data-fresuni-drag');
+  nativeBlock=null;
+  dragged=null;
+ }
+ d.addEventListener('pointerdown',e=>{
+  clearNativeDrag();
+  if(!state.editable||!e.altKey||e.button!==0||!e.target?.closest)return;
   const el=fsWholeGridItem(e.target)||e.target.closest('[data-fresuni-block]');
-  if(!el||!el.closest('.site-page'))return;
-  dragged=el;e.dataTransfer.effectAllowed='move';
+  if(!el?.closest('.site-page'))return;
+  nativeBlock=el;
+  el.draggable=true;
+  el.dataset.fresuniDrag='';
+ },true);
+ d.addEventListener('pointerup',clearNativeDrag,true);
+ d.addEventListener('dragstart',e=>{
+  if(!nativeBlock||!state.editable||e.target!==nativeBlock)return;
+  dragged=nativeBlock;e.dataTransfer.effectAllowed='move';
  });
  d.addEventListener('dragover',e=>{
   const target=fsWholeGridItem(e.target)||e.target.closest('[data-fresuni-block]');
@@ -3071,7 +3125,7 @@ function bindDrag(d){
   const moved=dragged;dragged=null;
   state.selected=null;selectElement(moved);dirty();
  });
- d.addEventListener('dragend',()=>{dragged=null;});
+ d.addEventListener('dragend',clearNativeDrag);
 }
 function blockElement(){const el=state.selected;if(!el)return;return el.closest('[data-fresuni-block]')||el;}
 function isCoreShared(el){return !!el?.closest('.header-actions,.main-nav,.brand,.footer-logo')||el?.matches('.site-header,.site-footer,.header-inner,.footer-inner,.main-nav,.header-actions');}
@@ -3110,7 +3164,18 @@ function renderPages(){
  $('#page-counter').textContent=pages.length+' páginas';
 }
 $('#page-filter').addEventListener('input',renderPages);
-function updatePageSidebar(){const p=selectedPage();if(!p)return;const isStory=/^\/(noticias|artigos)\/.+/.test(p.dataset.route)&&!p.hasAttribute('data-fresuni-news-archive');$('#featured-article-controls').hidden=!isStory;if(isStory){const a=pageFor('/')?.querySelector('.directory-row[aria-labelledby="'+(p.dataset.route.startsWith('/noticias/')?'noticias-label':'artigos-label')+'"] .directory-links a[href="#'+p.dataset.route+'"]');$('#feature-on-home').disabled=!!a;$('#unfeature-on-home').disabled=!a;} $('#page-title').value=titleOf(p);$('#page-group').value=groupFor(p);$('#page-show').checked=p.dataset.editorNav!=='false';fsSyncPageHierarchyControls(p);}
+function updatePageSidebar(){
+ const page=selectedPage();
+ if(!page)return;
+ const group=fsStoryGroup(page);
+ const home=group&&fsStoryHomeHolder(siteDoc(),group);
+ $('#featured-article-controls').hidden=!home;
+ $('#feature-on-home').checked=!!home&&fsStoryHomeLinks(home,page.dataset.route).length>0;
+ $('#page-title').value=titleOf(page);
+ $('#page-group').value=groupFor(page);
+ $('#page-show').checked=page.dataset.editorNav!=='false';
+ fsSyncPageHierarchyControls(page);
+}
 
 /* Edição de hierarquia, independente do endereço e do conteúdo da página. */
 function fsNavMode(p){return p?.dataset.fresuniNavMode||'auto';}
@@ -3291,8 +3356,8 @@ function syncStoryReferences(route,title){
  });
 }
 function autoRegisterStory(p){
- const group=groupFor(p),route=p.dataset.route;
- if(!['noticias','artigos'].includes(group)||route==='/'+group||p.hasAttribute('data-fresuni-news-archive')||/^\/noticias\/\d{4}$/.test(route))return false;
+ const group=fsStoryGroup(p),route=p.dataset.route;
+ if(!group)return false;
  if(group==='noticias'&&!p.dataset.publishedMonth)p.dataset.publishedMonth=fsNewsCurrentMonth();
  const parent=pageFor('/'+group),grid=parent?.querySelector('.card-grid');if(!grid)return false;
  if(!grid.querySelector('a.content-card[href="#'+CSS.escape(route)+'"]'))addCollectionCard(group,route,titleOf(p));
@@ -3338,8 +3403,10 @@ $('#new-page-form').addEventListener('submit',e=>{
  snapshot();const d=siteDoc();const main=$('main#conteudo',d);const div=d.createElement('div');div.className='site-page';div.dataset.route=route;div.dataset.title=name;div.dataset.editorGroup=group;div.dataset.editorParent=$('#new-page-main-menu').checked?'/':parentRoute;div.dataset.editorNav=String(group!=='oculto');div.dataset.fresuniNavMode=group==='oculto'?'hidden':$('#new-page-main-menu').checked?'root':parentRoute!=='/'?'child':'auto';if(group==='noticias'&&route.startsWith('/noticias/'))div.dataset.publishedMonth=fsNewsCurrentMonth();div.hidden=true;
  const ancestors=[];let walk=parentRoute;for(let i=0;walk&&walk!=='/'&&i<12;i++){const p=pageFor(walk);if(!p)break;ancestors.unshift({route:walk,title:titleOf(p)});walk=parentRouteOf(p);}
  const crumbs='<a href="#/">Início</a>'+ancestors.map(x=>'<span class="breadcrumb-sep" aria-hidden="true"> / </span><a href="#'+escapeHTML(x.route)+'">'+escapeHTML(x.title)+'</a>').join('');
- div.innerHTML=`<div class="container page-shell"><nav class="breadcrumbs" aria-label="Caminho de navegação">${crumbs}<span class="breadcrumb-sep" aria-hidden="true"> / </span><span aria-current="page">${escapeHTML(name)}</span></nav><div class="page-heading"><span class="eyebrow">FRESUNI Social</span><h1>${escapeHTML(name)}</h1><p class="page-lead">Escreva aqui uma apresentação da página.</p></div><article class="prose page-article"><p>Clique neste texto para começar a escrever.</p></article></div>`;
- main.append(div);if(!autoRegisterStory(div))attachChildLink(parentRoute,route,name);
+ div.innerHTML=`<div class="container page-shell"><nav class="breadcrumbs" aria-label="Caminho de navegação">${crumbs}<span class="breadcrumb-sep" aria-hidden="true"> / </span><span aria-current="page">${escapeHTML(name)}</span></nav><div class="page-heading"><span class="eyebrow">FRESUNI Social</span><h1>${escapeHTML(name)}</h1><p class="page-lead">Escreva aqui uma apresentação da página.</p></div><article class="prose page-article"><p data-fresuni-block="text">Clique neste texto para começar a escrever.</p></article></div>`;
+ main.append(div);
+ if(autoRegisterStory(div))div.dataset.fresuniHomeStory='show';
+ else attachChildLink(parentRoute,route,name);
  if($('#new-page-main-menu').checked)fsAddPageMainMenu(route,name);
  expandedPages.add(parentRoute);renderNav();$('#new-page-dialog').close();const result=serialize();reloadFrame(result,route);dirty();notify($('#new-page-main-menu').checked?'Página independente criada no menu principal.':'Subpágina criada dentro de '+titleOf(pageFor(parentRoute))+'.');
 });
@@ -3350,7 +3417,10 @@ $('#page-up').addEventListener('click',()=>movePage('up'));$('#page-down').addEv
 $('#duplicate-page').addEventListener('click',()=>{const p=selectedPage();if(!p)return;const name=prompt('Nome da cópia:',titleOf(p)+' (cópia)');if(!name)return;
  const parent=parentRouteOf(p)||'/';let route=(parent==='/'?'':parent)+'/'+slug(name);if(pageFor(route)){notify('Já existe uma página com esse endereço.');return;}
  snapshot();const n=p.cloneNode(true);n.querySelectorAll('[data-fresuni-page-meta]').forEach(x=>x.remove());n.dataset.route=route;n.dataset.title=name;n.dataset.editorGroup=groupFor(p);n.dataset.editorParent=parent;n.dataset.editorNav='true';if(groupFor(n)==='noticias')n.dataset.publishedMonth=fsNewsCurrentMonth();const h=$('h1:not(.sr-only)',n);if(h)h.textContent=name;$$('[id]',n).forEach(x=>x.removeAttribute('id'));
- p.after(n);if(!autoRegisterStory(n))attachChildLink(parent,route,name);renderNav();reloadFrame(serialize(),route);dirty();notify('Página duplicada.');});
+ p.after(n);
+ if(autoRegisterStory(n))n.dataset.fresuniHomeStory='show';
+ else attachChildLink(parent,route,name);
+ renderNav();reloadFrame(serialize(),route);dirty();notify('Página duplicada.');});
 $('#delete-page').addEventListener('click',()=>{const p=selectedPage();if(!p||p.dataset.route==='/'){notify('A página inicial não pode ser excluída.');return;}
  if(!confirm('Excluir permanentemente a página “'+titleOf(p)+'” do site? Os links que apontarem para ela precisarão ser revisados.'))return;
  if(pageNodes().some(x=>parentRouteOf(x)===p.dataset.route)){notify('Esta página possui subpáginas. Exclua ou mova as subpáginas antes de excluí-la.');return;}
@@ -3391,17 +3461,83 @@ $('#home-quick-add').addEventListener('click',()=>{
  addHomeQuick(key,$('#home-quick-label').value,$('#home-quick-target').value,$('#home-quick-external').value);
  $('#home-quick-label').value='';
 });
-// Matérias e artigos podem ser destacados na página inicial sem duplicar o conteúdo.
-function toggleFeaturedStory(add){const p=selectedPage(),route=p?.dataset.route||'';const match=p?.hasAttribute('data-fresuni-news-archive')?null:route.match(/^\/(noticias|artigos)\/.+/);if(!match){notify('Abra uma notícia ou artigo antes de destacar.');return;}
- const home=pageFor('/'),row=home?.querySelector('#'+match[1]+'-label')?.closest('.directory-row');const holder=row?.querySelector('.directory-links');if(!holder){notify('A seção correspondente não foi encontrada na página inicial.');return;}
- const existing=Array.from(holder.querySelectorAll('a[href]')).find(a=>a.getAttribute('href')==='#'+route);
- if(add&&existing){notify('Esta matéria já está destacada no início.');return;}
- if(!add&&!existing){notify('Esta matéria ainda não aparece no início.');return;}
- snapshot();if(add){const a=siteDoc().createElement('a');a.href='#'+route;a.textContent=titleOf(p);a.dataset.fresuniFeatured='';holder.insertBefore(a,holder.firstChild);}else existing.remove();
- dirty();updatePageSidebar();notify(add?'Matéria destacada no início, aguardando publicação.':'Destaque removido do rascunho.');
+// A página guarda a escolha editorial e o Início mantém os links já personalizados.
+function fsStoryGroup(page){
+ if(!page||page.hasAttribute('data-fresuni-news-archive'))return '';
+ const route=page.dataset.route;
+ const group=groupFor(page);
+ return ['noticias','artigos'].includes(group)&&route!=='/'+group&&!/^\/noticias\/\d{4}$/.test(route)?group:'';
 }
-$('#feature-on-home').addEventListener('click',()=>toggleFeaturedStory(true));
-$('#unfeature-on-home').addEventListener('click',()=>toggleFeaturedStory(false));
+function fsStoryHomeHolder(root,group){
+ return root.querySelector('main > .site-page[data-route="/"] .directory-row[aria-labelledby="'+group+'-label"] .directory-links');
+}
+function fsStoryHomeLinks(holder,route){
+ return [...holder.querySelectorAll(':scope > a[href]')].filter(a=>a.getAttribute('href')==='#'+route);
+}
+function fsSyncStoryDisplays(root){
+ const pages=[...root.querySelectorAll('main > .site-page[data-route]')];
+ const routes=new Set(pages.map(page=>page.dataset.route));
+ const doc=root.ownerDocument||root;
+ for(const group of ['noticias','artigos']){
+  const home=fsStoryHomeHolder(root,group);
+  const grid=pages.find(page=>page.dataset.route==='/'+group)?.querySelector('.card-grid');
+  for(const page of pages){
+   const route=page.dataset.route;
+   const links=home?fsStoryHomeLinks(home,route):[];
+   const storyGroup=fsStoryGroup(page);
+   const mode=page.dataset.fresuniHomeStory;
+   if(storyGroup!==group){
+    links.filter(a=>a.hasAttribute('data-fresuni-featured')).forEach(a=>a.remove());
+    continue;
+   }
+   const title=page.querySelector('.page-heading h1')?.textContent.trim()||titleOf(page);
+   const titleChanged=title!==page.dataset.title;
+   if(titleChanged){
+    page.dataset.title=title;
+    const crumb=page.querySelector('.breadcrumbs [aria-current="page"]');
+    if(crumb)crumb.textContent=title;
+   }
+   if(mode==='hide')links.forEach(a=>a.remove());
+   else if(mode==='show'&&home&&!links.length){
+    const link=doc.createElement('a');
+    link.href='#'+route;
+    link.dataset.fresuniFeatured='';
+    link.textContent=title;
+    home.prepend(link);
+   }
+   for(const link of links){
+    if(link.hasAttribute('data-fresuni-featured')&&link.textContent.trim()!==title)link.textContent=title;
+   }
+   const card=grid?.querySelector('a.content-card[href="#'+CSS.escape(route)+'"]');
+   const heading=card?.querySelector('h3');
+   if(titleChanged&&heading)heading.textContent=title;
+   const excerpt=card?.querySelector('p');
+   if(!excerpt||(!card.hasAttribute('data-fresuni-story-excerpt')&&excerpt.textContent.trim()!=='Apresentação da nova página. Você pode editar este texto.'))continue;
+   const summary=[page.querySelector('.page-lead'),...page.querySelectorAll('.page-article p')].map(el=>el?.textContent.replace(/\s+/g,' ').trim()).find(text=>text&&
+    text!=='Escreva aqui uma apresentação da página.'&&text!=='Clique neste texto para começar a escrever.');
+   if(summary){
+    card.dataset.fresuniStoryExcerpt='';
+    excerpt.textContent=summary.length>180?summary.slice(0,180).replace(/\s+\S*$/,'')+'…':summary;
+   }
+  }
+  if(home){
+   for(const link of home.querySelectorAll(':scope > a[data-fresuni-featured]')){
+    if(!routes.has(link.getAttribute('href')?.slice(1)))link.remove();
+   }
+  }
+ }
+}
+$('#feature-on-home').addEventListener('change',e=>{
+ const page=selectedPage();
+ if(!state.editable||!fsStoryGroup(page))return;
+ const show=e.target.checked;
+ snapshot();
+ page.dataset.fresuniHomeStory=show?'show':'hide';
+ fsSyncStoryDisplays(siteDoc());
+ refreshHomeQuickButtons();
+ dirty();
+ notify(show?'O link aparecerá no Início após publicar.':'O link sairá do Início após publicar.');
+});
 // -------- Áreas compartilhadas: cabeçalho e rodapé --------
 function sharedEl(type){return siteDoc()?.querySelector(type==='header'?'.site-header':'.site-footer');}
 function sharedLink(link,target){
